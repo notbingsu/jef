@@ -42,6 +42,11 @@ def test_file_values_override_defaults(tmp_path):
         ('telegram_allowed = ["me"]\n', "list of positive whole numbers"),
         ("telegram_allowed = [0]\n", "list of positive whole numbers"),
         ("telegram_allowed = [true]\n", "list of positive whole numbers"),
+        ("asr_max_seconds = 0\n", "positive whole number"),
+        ('asr_model = ""\n', "must be a non-empty string"),
+        ("asr_hotwords = \"moomoo\"\n", "list of non-empty strings"),
+        ("asr_hotwords = [7]\n", "list of non-empty strings"),
+        ('asr_hotwords = [" "]\n', "list of non-empty strings"),
     ],
 )
 def test_bad_settings_fail_loudly(tmp_path, text, message):
@@ -222,8 +227,18 @@ def test_typed_settings_are_read_as_their_type(tmp_path):
 def test_a_list_setting_defaults_to_empty_and_reads_back_as_a_list(tmp_path):
     settings(tmp_path, "")
     assert config.get("telegram_allowed") == []  # nobody may drive jev from a chat until it is set
+    assert config.get("asr_hotwords") == []
     settings(tmp_path, "telegram_allowed = [123456789, 5]\n")
     assert config.get("telegram_allowed") == [123456789, 5]
+    settings(tmp_path, 'asr_hotwords = ["moomoo", "LinkedIn"]\n')
+    assert config.get("asr_hotwords") == ["moomoo", "LinkedIn"]
+
+
+def test_voice_defaults_hold_the_models_own_limit(tmp_path):
+    settings(tmp_path, "")
+    assert config.get("asr_max_seconds") == 30  # longer than GLM-ASR takes, so a longer note is refused
+    assert config.get("asr_model") == "glm-asr-2512"
+    assert config.get("asr_base_url").startswith("https://")
 
 
 def test_console_without_a_terminal_answers_no_and_stops_at_the_deadline(monkeypatch):

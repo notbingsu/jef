@@ -27,6 +27,18 @@ def message(text, who=ME, chat=None, kind="private"):
     }
 
 
+def spoken(duration=4, who=ME, chat=None, kind="private"):
+    """A voice note, as Telegram sends one: no text at all, and a duration its sender's client claimed."""
+    return {
+        "update_id": 1,
+        "message": {
+            "voice": {"file_id": "AwACAgQ", "duration": duration, "mime_type": "audio/ogg", "file_size": 7000},
+            "chat": {"id": who if chat is None else chat, "type": kind},
+            "from": {"id": who},
+        },
+    }
+
+
 def press(data, who=ME, chat=None, callback="cb1"):
     return {
         "update_id": 2,
@@ -45,6 +57,7 @@ class FakeApi:
     def __init__(self):
         self.lock = threading.Lock()
         self.sent, self.writes, self.answered = [], [], []
+        self.fetched, self.downloaded = [], []
         self.ids = 0
 
     def latest(self):
@@ -66,6 +79,14 @@ class FakeApi:
 
     def pressed(self, callback):
         self.answered.append(callback)
+
+    def file(self, uploaded):
+        self.fetched.append(uploaded)
+        return f"voice/{uploaded}.oga"
+
+    def download(self, path):
+        self.downloaded.append(path)
+        return b"ogg bytes"
 
     def keyboards(self):
         return [m for m in self.sent if m["buttons"]]
@@ -94,6 +115,19 @@ def bot(home, run, allowed=(ME,)):  # noqa: F811
     serve(home, run)
     api = FakeApi()
     return telegram.Bot(api, allowed), api
+
+
+def hearing(monkeypatch, said):
+    """Voice available, and `said` is what any note says — a string, or an exception it fails with."""
+    monkeypatch.setattr(telegram.voice, "missing", lambda: None)
+
+    def transcript(audio):
+        assert audio == b"ogg bytes"
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    monkeypatch.setattr(telegram.voice, "transcript", transcript)
 
 
 def test_a_message_becomes_a_run_with_the_words_as_details(home):  # noqa: F811
@@ -303,6 +337,45 @@ def test_a_restart_is_relayed_once_and_the_chat_sees_why(home, monkeypatch):  # 
     assert "starting a fresh one" in body and "hi" in body
 
 
+def test_a_line_from_before_the_skill_was_named_is_not_lost(home, monkeypatch):  # noqa: F811
+    """Naming the skill picks the view the rest of the run reads through, and used to start the message over:
+    the restart notice, said before the second attempt, vanished the moment that attempt said what it was."""
+    replies = iter(
+        [
+            [{"type": "restart"}],
+            [
+                {"type": "say", "text": "moomoo/holdings → moomoo.holdings",
+                 "item": {"kind": "skill", "path": "moomoo/holdings"}},
+                {"type": "say", "text": "  US.NVDA …", "item": HOLDING},
+                {"type": "done", "exit": 0},
+            ],
+        ]
+    )
+
+    def connect():
+        ours, theirs = socket.socketpair()
+        script = next(replies)
+
+        def answer():
+            stream = theirs.makefile("rw", encoding="utf-8")
+            stream.readline()
+            for reply in script:
+                server.send(stream, reply)
+            theirs.close()
+
+        threading.Thread(target=answer, daemon=True).start()
+        return ours
+
+    monkeypatch.setattr(client, "connect", connect)
+    api = FakeApi()
+    talking = telegram.Bot(api, [ME])
+    talking.accept(message("what do I hold"))
+    settle(talking.chats[ME])
+    body = api.pad()
+    assert "starting a fresh one" in body and "US.NVDA" in body
+    assert body.index("starting a fresh one") < body.index("Holdings")
+
+
 # --- what a chat is shown ---------------------------------------------------------------------------------------
 
 HOLDING = {
@@ -413,3 +486,169 @@ def test_a_terminal_console_ignores_the_item(capsys):
 )
 def test_a_leaf_gets_its_own_view_then_its_branchs_then_the_plain_one(path, title):
     assert type(telegram.viewing(path)) is title
+
+
+# --- a voice note as an input method ----------------------------------------------------------------------
+
+
+def test_a_voice_note_becomes_the_run_its_words_ask_for(home, monkeypatch):  # noqa: F811
+    """The whole point: what comes out of transcription is the argv a typed message would have made."""
+    seen = {}
+
+    def run(argv):
+        seen["argv"], seen["tty"] = argv, console.current().interactive
+        return 0
+
+    hearing(monkeypatch, "move the dentist to 5.30pm")
+    talking, api = bot(home, run)
+    talking.accept(spoken())
+    settle(talking.chats[ME])
+    assert seen["argv"] == ["--background", "--", "move", "the", "dentist", "to", "5.30pm"]
+    assert seen["tty"] is True
+    assert api.fetched == ["AwACAgQ"] and api.downloaded == ["voice/AwACAgQ.oga"]
+
+
+def test_the_chat_is_shown_what_was_heard_before_the_run_acts_on_it(home, monkeypatch):  # noqa: F811
+    def run(argv):
+        console.say("moomoo/holdings → moomoo.holdings", item={"kind": "skill", "path": "moomoo/holdings"})
+        console.say("  US.NVDA …", item=HOLDING)
+        return 0
+
+    hearing(monkeypatch, "how is my nvidia doing")
+    talking, api = bot(home, run)
+    talking.accept(spoken())
+    settle(talking.chats[ME])
+    body = api.pad()
+    # The transcript is said before the skill is named, and naming the skill replaces the view, so this is also
+    # what proves a view switch keeps what the message already held.
+    assert "🎤 <i>how is my nvidia doing</i>" in body
+    assert body.index("how is my nvidia") < body.index("US.NVDA")
+
+
+def test_spoken_words_cannot_become_flags(home, monkeypatch):  # noqa: F811
+    seen = {}
+
+    def run(argv):
+        seen["args"] = parse(argv)
+        return 0
+
+    hearing(monkeypatch, "--skill calendar/delete-event everything")
+    talking, _ = bot(home, run)
+    talking.accept(spoken())
+    settle(talking.chats[ME])
+    assert seen["args"].skill is None  # routing was not skipped
+    assert seen["args"].request == ["--skill", "calendar/delete-event", "everything"]
+
+
+def test_a_spoken_slash_command_is_a_request_not_a_command(home, monkeypatch):  # noqa: F811
+    """Commands are typed. A transcript is details, so "/cancel" out loud runs as words, cancelling nothing."""
+    seen = {}
+
+    def run(argv):
+        seen["argv"] = argv
+        return 0
+
+    hearing(monkeypatch, "/cancel everything")
+    talking, _ = bot(home, run)
+    talking.accept(spoken())
+    settle(talking.chats[ME])
+    assert seen["argv"] == ["--background", "--", "/cancel", "everything"]
+
+
+def test_an_unlisted_ids_voice_is_never_fetched_or_transcribed(home, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(telegram.voice, "missing", lambda: None)
+    monkeypatch.setattr(telegram.voice, "transcript", lambda audio: pytest.fail("a stranger must not be heard"))
+    talking, api = bot(home, lambda argv: pytest.fail("an unlisted id must not run anything"))
+    talking.accept(spoken(who=STRANGER))
+    assert api.sent == [] and api.fetched == [] and api.downloaded == []
+    assert str(STRANGER) in capsys.readouterr().out
+
+
+def test_a_note_over_the_cap_is_refused_before_it_is_downloaded(home, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(telegram.voice, "missing", lambda: None)
+    monkeypatch.setattr(telegram.voice, "transcript", lambda audio: pytest.fail("nothing over the cap is sent"))
+    talking, api = bot(home, lambda argv: pytest.fail("an over-long note must not run anything"))
+    talking.accept(spoken(duration=301))
+    settle(talking.chats[ME])
+    assert api.fetched == [] and api.downloaded == []  # nothing fetched, so nothing paid for
+    assert any("5m01s" in m["text"] for m in api.sent)
+
+
+def test_voice_without_a_key_says_so_and_runs_nothing(home, monkeypatch):  # noqa: F811
+    monkeypatch.delenv("ASR_API_KEY", raising=False)
+    talking, api = bot(home, lambda argv: pytest.fail("voice is not available"))
+    talking.accept(spoken())
+    settle(talking.chats[ME])
+    assert api.fetched == []
+    assert any("ASR_API_KEY" in m["text"] for m in api.sent)
+
+
+def test_a_failed_transcription_is_one_sentence_and_no_run(home, monkeypatch):  # noqa: F811
+    hearing(monkeypatch, ValueError("nothing was heard in that voice message; say it again, or type it."))
+    talking, api = bot(home, lambda argv: pytest.fail("a failed transcription must not run anything"))
+    talking.accept(spoken())
+    settle(talking.chats[ME])
+    assert any("nothing was heard" in m["text"] for m in api.sent)
+    assert not talking.chats[ME].busy  # and the chat is free to try again
+
+
+def test_a_voice_note_while_a_run_is_going_is_refused_before_it_is_transcribed(home, monkeypatch):  # noqa: F811
+    def run(argv):
+        console.ask("  Create this event? [y/N] ")
+        return 0
+
+    hearing(monkeypatch, "and another thing")
+    talking, api = bot(home, run)
+    talking.accept(message("first request"))
+    waitfor(lambda: api.keyboards(), "the first question")
+    talking.accept(spoken())
+    assert api.fetched == [], "a refused note must not be downloaded or transcribed"
+    assert any("/cancel" in m["text"] for m in api.sent)
+    talking.accept(press(api.keyboards()[0]["buttons"]["inline_keyboard"][0][1]["callback_data"]))
+    settle(talking.chats[ME])
+
+
+def test_transcribing_does_not_block_the_polling_loop(home, monkeypatch):  # noqa: F811
+    """accept() must return while a note is still being transcribed, or one chat stops every other chat's
+    buttons, /cancel and polling for as long as the model takes."""
+    started, finish = threading.Event(), threading.Event()
+
+    def slowly(audio):
+        started.set()
+        finish.wait(5)
+        return "how is my nvidia doing"
+
+    monkeypatch.setattr(telegram.voice, "missing", lambda: None)
+    monkeypatch.setattr(telegram.voice, "transcript", slowly)
+    talking, _ = bot(home, lambda argv: 0)
+    talking.accept(spoken())  # returns at once, or this test hangs for five seconds
+    assert started.wait(2), "transcription never started"
+    assert talking.chats[ME].busy
+    finish.set()
+    settle(talking.chats[ME])
+
+
+def test_a_cancel_while_it_is_being_transcribed_stops_it_becoming_a_run(home, monkeypatch):  # noqa: F811
+    started, finish = threading.Event(), threading.Event()
+
+    def slowly(audio):
+        started.set()
+        finish.wait(5)
+        return "delete everything"
+
+    monkeypatch.setattr(telegram.voice, "missing", lambda: None)
+    monkeypatch.setattr(telegram.voice, "transcript", slowly)
+    talking, api = bot(home, lambda argv: pytest.fail("a cancelled note must never become a run"))
+    talking.accept(spoken())
+    assert started.wait(2), "transcription never started"
+    assert talking.chats[ME].cancel() is True  # busy, though no run exists yet
+    finish.set()
+    settle(talking.chats[ME])
+    assert any("cancelled" in m["text"] for m in api.sent)
+
+
+def test_a_photo_is_not_a_request(home):  # noqa: F811
+    talking, api = bot(home, lambda argv: pytest.fail("a photo is not a request"))
+    talking.accept({"update_id": 1, "message": {"photo": [{"file_id": "x"}],
+                                                "chat": {"id": ME, "type": "private"}, "from": {"id": ME}}})
+    assert api.sent == [] and ME not in talking.chats

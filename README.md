@@ -23,7 +23,7 @@ Secrets and settings live apart, because they are handled differently:
 
 | File | Holds | In git |
 | --- | --- | --- |
-| `.env` | API keys only: `TYPESAFE_API_KEY`, `TEXT_MODEL_API_KEY`, `TELEGRAM_BOT_TOKEN` | no |
+| `.env` | API keys only: `TYPESAFE_API_KEY`, `TEXT_MODEL_API_KEY`, `TELEGRAM_BOT_TOKEN`, `ASR_API_KEY` | no |
 | `jev.toml` | everything else, typed and validated | yes |
 
 `jev.toml` is optional; a missing key takes its default. Like skills, unknown keys and bad values are rejected, so a typo fails loudly instead of being ignored. A setting still in `.env` (`TEXT_MODEL=…`) is an error that says where it moved.
@@ -41,6 +41,10 @@ Secrets and settings live apart, because they are handled differently:
 | `approval_wait_seconds` | `120` | How long a request waits for you to click Allow on Chrome's "Allow remote debugging?" prompt. |
 | `memory_minutes` | `5` | How long a question a run stopped on is kept, so the next request can be read as its answer. See [Answering a question jev asked](#answering-a-question-jev-asked). |
 | `telegram_allowed` | `[]` | Numeric Telegram ids that may drive jev from a chat (see [Telegram](#telegram)). Empty means nobody. |
+| `asr_model` | `glm-asr-2512` | The model that transcribes a chat's [voice notes](#voice-notes). |
+| `asr_base_url` | `https://api.z.ai/api/paas/v4` | Its endpoint. |
+| `asr_max_seconds` | `30` | A longer note is refused rather than cut. GLM-ASR's own limit is 30 seconds. |
+| `asr_hotwords` | `[]` | Proper nouns to bias recognition towards, e.g. `["moomoo", "LinkedIn"]`. |
 
 For the Calendar API skills, create an OAuth client of type **Desktop app** in Google Cloud (Calendar API enabled) and save its JSON as `config/client_secrets.json`. The first calendar run opens a consent page and saves `config/token.json`. tele_gcal's `client_secrets.json` and `token.json` work as-is (same scope). Both files are git-ignored. The consent page redirects to `http://localhost:8765/`; a Web application client (tele_gcal's is one) must have that redirect URI registered, while a Desktop app client accepts it as is.
 
@@ -199,6 +203,9 @@ jev   route: calendar/update-event  (86%, 410 ms)
 jev   Update “Dentist”?            [ Yes ]  [ No ]
 ```
 
+You can also just talk: a voice note is transcribed and run as the words you said — see
+[Voice notes](#voice-notes).
+
 A run's lines are coalesced into one message that is edited as it goes, since Telegram takes about one message a
 second, and that message is laid out for a chat rather than printed as a terminal's columns — see
 [What a chat is shown](#what-a-chat-is-shown). `/help` lists the skill tree,
@@ -209,6 +216,45 @@ request`.
 Browser skills always run **in the background** from a chat: nobody is watching a tab from a phone, and a visible one
 would steal focus on your desktop. So a skill you mean to drive from chat wants `report = true`, or the chat sees
 only the action lines and `DONE`.
+
+### Voice notes
+
+Hold the microphone and say it instead. Set `ASR_API_KEY` in `.env` (a [z.ai](https://docs.z.ai/guides/audio/glm-asr-2512)
+key) and have `ffmpeg` on your PATH (`brew install ffmpeg`); that is the whole of it, because there is no setting
+to turn on — a key is what voice runs on.
+
+```text
+you   🎤 0:04
+jev   🎤 how is my nvidia doing
+      Holdings
+      …
+```
+
+A note is **not a new kind of run**. It is transcribed in the chat client, and the words come out as the same
+`argv` a typed message makes, so routing, the pending question, every confirmation and every trace work exactly as
+they do for typed words. The server never learns voice exists.
+
+What the chat always shows you is **what it heard**, before the run acts on it. A transcript is a guess, so you
+can see the words the run was given even when it goes on to do the wrong thing with them; and nothing that changes
+anything happens without the same Yes a typed request needs.
+
+- **Telegram records OGG/Opus and GLM-ASR takes WAV**, so `ffmpeg` decodes the note to 16 kHz mono samples and jev
+  writes the WAV header itself. Nothing is written to disk: the audio lives in memory for one request, and only
+  the transcript survives, in the trace, as the goal.
+- **Thirty seconds**, which is the model's limit, not jev's. A longer note is refused in words and is never
+  uploaded, so it costs nothing. The length is checked twice: once as the message claims it, before the download,
+  and once on the decoded audio, which is the one that is true.
+- **A transcript is details, never a command and never a flag.** `--skill calendar/delete-event` said out loud is
+  five words of a request, and so is "/cancel": commands are typed.
+- **An unlisted id is never heard.** The same refusal that runs nothing also fetches nothing and transcribes
+  nothing, so a stranger cannot spend your transcription budget.
+- **A note while a run is going** is refused before it is downloaded, like a second typed message. Transcribing
+  happens on that chat's own thread, so the bot keeps answering buttons and `/cancel` while it waits, and a
+  `/cancel` that lands mid-transcription stops the note ever becoming a run.
+- **Your voice leaves the machine.** The audio goes to z.ai, and every note is a paid call. `asr_base_url` points
+  somewhere else if you would rather it went there.
+- A caption on a voice note is ignored, and a sent audio *file* (`audio`, `video_note`) is not read as a request —
+  only a voice note is.
 
 ### What a chat is shown
 

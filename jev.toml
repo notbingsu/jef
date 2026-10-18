@@ -30,3 +30,9 @@ text_model = "claude-haiku-4-5"
 # Numeric Telegram ids allowed to drive jev from a chat (jev-telegram). Empty means nobody: a chat request
 # drives your logged-in Chrome and your calendar. @userinfobot tells you yours.
 telegram_allowed = [494072734]
+
+# Voice notes in a chat, transcribed to the words you spoke. On when ASR_API_KEY is set; ffmpeg must be on PATH.
+# asr_model = "glm-asr-2512"
+# asr_base_url = "https://api.z.ai/api/paas/v4"
+# asr_max_seconds = 30        # the model's own limit; a longer note is refused, not cut
+# asr_hotwords = []           # proper nouns to bias recognition: ["moomoo", "LinkedIn"]

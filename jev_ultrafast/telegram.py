@@ -4,6 +4,9 @@ imports, the warm Chrome connection and the one-at-a-time queue a terminal reque
 One message is one run, and a run's question becomes two inline buttons, because `console.ask` returns only a bool.
 There is no chat state machine: the run itself is the state, alive on the other end of the socket, so nothing here
 has to be stored or resumed. Like `jev`, this process imports nothing heavy — no Chrome tooling and no model SDKs.
+
+A voice note is one run too: voice.py turns it into the words it says, here in the client, and those words become
+the same argv a typed message becomes. So speaking adds an input method and changes nothing downstream.
 """
 
 import html
@@ -16,19 +19,21 @@ from datetime import datetime
 
 import httpx
 
-from . import client, command, config, server
+from . import client, command, config, server, voice
 
 ENDPOINT = "https://api.telegram.org/bot{}/{}"
+DOWNLOAD = "https://api.telegram.org/file/bot{}/{}"
 POLL = 50  # how long getUpdates holds a request open, waiting for something to happen
 EDIT_INTERVAL = 1.2  # Telegram takes about one message a second per chat
-LENGTH = 3000  # a message caps at 4096 characters, with room for the <pre> wrapper and one more line
+LENGTH = 3000  # a message caps at 4096 characters, with room for the trace line and the markup around it
 # Below server.ASK_TIMEOUT, so our answer is always what resolves a question. An answer the server is no longer
 # waiting for would sit in its queue and silently become the next question's.
 ASK_WAIT = 240
 # The terminal's gate, which buttons replace. The gate itself lives in code, so this only drops the wording.
 GATE = re.compile(r"\s*\[y/N\]\s*$")
 WELCOME = (
-    "Say what you want done, in plain words: “move the dentist to 5.30pm”, “any flights this month?”.\n\n"
+    "Say what you want done, in plain words: “move the dentist to 5.30pm”, “any flights this month?”. "
+    "A voice note works too, and the chat shows what was heard before the run acts on it.\n\n"
     "A change is never made without a Yes. /help lists the skills, /cancel stops a run at its next safe point."
 )
 
@@ -103,6 +108,10 @@ class View:
             self.trace = item["path"]
         elif kind == "skill":
             return f"<b>{esc(self.title)}</b>"
+        elif kind == "heard":
+            # A transcript is a guess, so the chat sees the words the run was given even when it goes on to do
+            # the wrong thing with them.
+            return f"🎤 <i>{esc(item['text'])}</i>"
         elif kind in {"note", "assumed"}:
             return f"<i>{esc(item['text'])}</i>"
         elif kind == "answer":
@@ -308,6 +317,19 @@ class Api:
     def pressed(self, callback):
         self.call("answerCallbackQuery", callback_query_id=callback)
 
+    def file(self, uploaded):
+        """Where Telegram is keeping one uploaded file; the path is good for about an hour."""
+        return self.call("getFile", file_id=uploaded).get("file_path")
+
+    def download(self, path):
+        """The bytes of it. This URL carries the token like every other, so an httpx message never gets out."""
+        try:
+            answer = self.http.get(DOWNLOAD.format(self.token, path))
+            answer.raise_for_status()
+        except httpx.HTTPError as error:
+            raise Busy(f"download: {type(error).__name__}") from None
+        return answer.content
+
 
 class Pad:
     """The one Telegram message a run's output accumulates into. jev says a line per action and Telegram takes about
@@ -327,8 +349,11 @@ class Pad:
         """Keep a line. It goes out now if the last write is old enough, and otherwise one timer carries it."""
         with self.lock:
             if item is not None and item.get("kind") == "skill":
-                # Which skill is running decides how the rest of the run reads.
-                self.view = viewing(item["path"])
+                # Which skill is running decides how the rest of the run reads. What was said before it was named
+                # carries over: the transcript of a voice note, or the notice that the server restarted, belongs
+                # to this message as much as anything the run says after it.
+                self.view, said = viewing(item["path"]), self.view
+                self.view.parts, self.view.trace = said.parts, said.trace
             self.view.take(text, item)
             due = time.monotonic() - self.written >= EDIT_INTERVAL
             self.disarm()
@@ -386,6 +411,7 @@ class Chat:
         self.stream = None
         self.sending = threading.Lock()
         self.busy = False
+        self.stopping = threading.Event()  # a /cancel that arrives before there is a run to cancel
 
     def tell(self, text):
         """A line of the bot's own, outside any run's output."""
@@ -394,16 +420,59 @@ class Chat:
         except Busy as why:
             log(str(why))
 
-    def start(self, request):
+    def work(self, job, argument):
+        """One piece of work on this chat's own thread. The polling loop must stay free to take a button press or
+        a /cancel while it goes, and `busy` is cleared here, on every path, so a failure cannot leave the chat
+        looking occupied forever."""
+        try:
+            job(argument)
+        except Exception as error:  # one failed request must not take the bot down with it
+            log(f"{error!r}")
+        finally:
+            self.busy = False
+
+    def start(self, request, heard=None):
         """Run one request, relaying it into a fresh pad. Returns when the run has ended."""
         self.pad = Pad(self.api, self.chat)
+        if heard:
+            self.pad.say(f"heard: {heard}", {"kind": "heard", "text": heard})
         try:
             client.request(request, self.dispatch, tty=True, notice=self.pad.say)
         except (RuntimeError, OSError, ValueError) as error:
             self.pad.say(f"jev: {error}")
         finally:
             self.pad.close()
-            self.stream, self.asked, self.busy = None, None, False
+            self.stream, self.asked = None, None
+
+    def speak(self, note):
+        """A voice note, as the request it is. Transcribing happens on this thread rather than the polling loop
+        because it takes seconds, and before any run exists because what comes out is only words. The refusals are
+        in the order of what they cost: voice being unavailable, then a note too long to transcribe, are both
+        settled before anything is downloaded, let alone paid for."""
+        if why := voice.missing():
+            self.tell(why)
+            return
+        if why := voice.cap(note.get("duration")):
+            self.tell(why)
+            return
+        try:
+            path = self.api.file(note.get("file_id"))
+            audio = self.api.download(path) if path else None
+        except Busy as why:
+            log(str(why))
+            audio = None
+        if not audio:
+            self.tell("could not fetch that voice message from Telegram.")
+            return
+        try:
+            said = voice.transcript(audio)
+        except ValueError as why:
+            self.tell(str(why))
+            return
+        if self.stopping.is_set():  # cancelled while it was being transcribed, so it never becomes a run
+            self.tell("cancelled; nothing was run.")
+            return
+        self.start(argv(said), heard=said)
 
     def dispatch(self, stream):
         self.stream = stream
@@ -458,8 +527,11 @@ class Chat:
     def cancel(self):
         """Stop the run at its next safe point. The socket is left open: closing it would cancel too, but throw
         away the lines the run still owes this chat."""
-        if not self.busy or self.stream is None:
+        if not self.busy:
             return False
+        self.stopping.set()
+        if self.stream is None:  # a voice note still being transcribed; the flag stops it becoming a run
+            return True
         self.send(self.stream, {"type": "cancel"})
         # Seeing that, the server answers its own pending question no, so release ours too or it waits ASK_WAIT for
         # nothing. The answer relay then sends is one the server is no longer waiting for, and it lands in this
@@ -516,14 +588,24 @@ class Bot:
             return
         message = update.get("message") or {}
         text = (message.get("text") or "").strip()
-        if not text or not self.permitted(message.get("chat", {}), message.get("from", {})):
+        note = message.get("voice")
+        # Anything else — a photo, a sticker, a forwarded file — is not a request and is passed over in silence.
+        if not text and not note:
+            return
+        if not self.permitted(message.get("chat", {}), message.get("from", {})):
             return
         where = message["chat"]["id"]
         if where not in self.chats:
             self.chats[where] = Chat(self.api, where)
-        self.handle(self.chats[where], text)
+        chat = self.chats[where]
+        if text:
+            self.handle(chat, text)
+        else:
+            # A transcript is never read as a command: "cancel" said out loud is a request, like any other words.
+            self.begin(chat, chat.speak, note)
 
     def handle(self, chat, text):
+        """A typed message: one of the bot's own commands, or one request."""
         name = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
         if name == "/cancel":
             chat.tell("cancelling at the next safe point" if chat.cancel() else "nothing is running")
@@ -531,12 +613,17 @@ class Bot:
         if name == "/start":
             chat.tell(WELCOME)
             return
+        self.begin(chat, chat.start, ["--list"] if name == "/help" else argv(text))
+
+    def begin(self, chat, job, argument):
+        """Start one request for this chat, unless it already has one going."""
         if chat.busy:
             chat.tell("still working on the last request — /cancel to stop it, or wait.")
             return
+        # Both on this thread and before the worker exists, so a /cancel can never land between them and be lost.
+        chat.stopping.clear()
         chat.busy = True
-        request = ["--list"] if name == "/help" else argv(text)
-        threading.Thread(target=chat.start, args=(request,), daemon=True).start()
+        threading.Thread(target=chat.work, args=(job, argument), daemon=True).start()
 
 
 def main():

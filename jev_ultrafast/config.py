@@ -27,10 +27,21 @@ DEFAULTS = {
     # Numeric Telegram ids allowed to drive jev from a chat (jev-telegram). Empty means nobody, because a chat
     # request drives your logged-in Chrome and your calendar.
     "telegram_allowed": [],
+    # Transcribing a chat's voice notes (jev-telegram). It is on when ASR_API_KEY is set, since there is nothing
+    # else to turn on. The model's own limit is 30 seconds; a longer note is refused rather than cut.
+    "asr_model": "glm-asr-2512",
+    "asr_base_url": "https://api.z.ai/api/paas/v4",
+    "asr_max_seconds": 30,
+    # Proper nouns to bias recognition towards: "moomoo" and "LinkedIn" are not words a general model expects.
+    "asr_hotwords": [],
 }
 CHOICES = {"trace": ("full", "low", "off"), "text_model_reasoning": ("low", "none")}
-# What a list setting holds, since an empty default cannot say.
-ITEMS = {"telegram_allowed": int}
+# What a list setting holds, since an empty default cannot say: an item's type, what makes one valid, and how to
+# say so when it is not.
+ITEMS = {
+    "telegram_allowed": (int, lambda item: item > 0, "a list of positive whole numbers"),
+    "asr_hotwords": (str, lambda item: bool(item.strip()), "a list of non-empty strings"),
+}
 # These were environment variables. One left in .env would now be ignored without a word, so it is an error instead.
 MOVED = {
     "TYPESAFE_MODEL": "typesafe_model",
@@ -67,10 +78,10 @@ def read(file):
             raise ValueError(f"{file}: {key} must be a positive whole number")
         if kind is str and (not isinstance(value, str) or not value.strip()):
             raise ValueError(f"{file}: {key} must be a non-empty string")
-        if kind is list and (
-            not isinstance(value, list) or any(type(item) is not ITEMS[key] or item <= 0 for item in value)
-        ):
-            raise ValueError(f"{file}: {key} must be a list of positive whole numbers")
+        if kind is list:
+            item, valid, says = ITEMS[key]
+            if not isinstance(value, list) or any(type(v) is not item or not valid(v) for v in value):
+                raise ValueError(f"{file}: {key} must be {says}")
         if key in CHOICES and value not in CHOICES[key]:
             raise ValueError(f"{file}: {key} must be one of {', '.join(CHOICES[key])}")
     return {**DEFAULTS, **data}

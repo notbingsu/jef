@@ -82,9 +82,23 @@ There is no chat state machine. `console.ask` returns a bool, so every question 
 inline buttons; the run holds everything else while it blocks on the socket, which is why nothing has to be stored
 between updates or resumed after a restart. Each question carries a token in its `callback_data`, because that data
 stays in the chat's history forever and a press from an earlier question must be inert. A run's lines are coalesced
-into one message, edited as it goes and wrapped in `<pre>`: Telegram takes about one message a second and collapses
-the spaces jev lines its columns up with, and every body is escaped, since an unescaped `<` would have Telegram
-reject the edit and silently drop the rest of the run's output.
+into one message, edited as it goes: Telegram takes about one message a second, and every body is escaped, since an
+unescaped `<` would have Telegram reject the edit and silently drop the rest of the run's output. The message is
+not the terminal's output but a view of it — a line may carry an `item` saying what it is about, as plain data, and
+the view for the running skill renders that or leaves it out, which is how the odds, latencies and element indices
+stay out of a chat without anything having to list them. Naming the skill switches the view and keeps what the
+message already holds, since a line said before that — a transcript, a restart notice — belongs to it too.
+
+A voice note is an input method, not a kind of run. `voice.py` decodes Telegram's OGG/Opus with ffmpeg (fixed argv,
+no shell, a deadline, and `-t` so a file claiming to be short cannot decode an hour), writes the WAV header itself
+because WAV to a pipe carries placeholder sizes, and posts it to an ASR model, whose answer must carry a non-empty
+`text` and is read for nothing else. What comes out is the same `argv` a typed message makes, so the server never
+learns voice exists and the transcript is a request's details, never a command and never a flag. The duration cap
+is held twice, against the length the message claims and against the decoded samples, and only the second is true.
+Transcription runs on the chat's own worker thread, never the polling loop, which would otherwise stop answering
+buttons and cancels for as long as the model takes; a cancel that lands first stops the note becoming a run. The
+audio never touches disk. Refusal is the default here too: an id that may not run anything is not transcribed
+either, so a stranger cannot spend the account's transcription budget.
 
 The client waits less for an answer than the server does (`ASK_WAIT` below `ASK_TIMEOUT`), so the chat's answer is
 always what resolves a question rather than the server's own timeout: an answer the server is no longer waiting for
