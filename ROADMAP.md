@@ -47,7 +47,7 @@ Status is todo | doing | review | done | blocked. The agent fills in Base, PR an
 - Done when: every executed action in a trace's history has `url_before` and `url_after`, taken from the page observed before the action and the page observed after it. The run record has a `url_transitions` list of `{step, from, to}` entries, starting at the skill's URL and holding only steps where the URL changed. A `low` trace keeps both. If the post-action observation fails, `url_after` stays null and the executed action is still logged. A test covers a click that changes the URL and one that doesn't.
 - Verify: `.venv/bin/pytest tests/test_agent.py`
 - Base: main @ 835d927f79d11ee901b3195427c3683cdd3061a2
-- PR:
+- PR: https://github.com/notbingsu/jef/pull/1
 - Notes: Use the URLs `Browser.observe()` already returns. No new CDP calls, no heavy imports in the client path (see AGENTS.md). Never retry a mutation; log execution before observing.
 
 ## Inbox
