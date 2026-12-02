@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from jev_ultrafast import agent as loop
-from jev_ultrafast import model
+from jev_ultrafast import cli, model
 from jev_ultrafast.browser import StalePage, browser_operation, fingerprint
 
 
@@ -169,6 +169,7 @@ def runner():
         "decision": decision(),
         "goal": "Find a book",
         "history": [],
+        "url_transitions": [{"step": 0, "from": None, "to": p["url"]}],
         "decisions": [],
         "status": "predicted",
         "started_at": time.perf_counter(),
@@ -224,6 +225,45 @@ def test_stale_observation_preserves_executed_action(runner):
         runner.command("act", {"fingerprint": runner.state["page"]["fingerprint"]})
     assert runner.state["history"][-1]["action"] == "Go"
     runner.state["browser"].act.assert_called_once()
+    # The action is logged with where it started; where it landed was never observed.
+    assert runner.state["history"][-1]["url_before"] == "https://example.test/"
+    assert runner.state["history"][-1]["url_after"] is None
+    assert runner.state["url_transitions"] == [{"step": 0, "from": None, "to": "https://example.test/"}]
+
+
+def low_trace(runner):
+    skill = {"path": "test/search", "api": None, "url": "https://example.test/"}
+    return cli.low_trace({"skill": skill, **runner.snapshot()})
+
+
+def test_click_that_navigates_records_its_url_transition(runner):
+    landed = page()
+    landed["url"] = "https://example.test/results?q=book"
+    landed["fingerprint"] = fingerprint(landed)
+    runner.state["browser"].observe.return_value = landed
+    runner.state["decision"] = decision("e3")
+    runner.command("act", {"fingerprint": runner.state["page"]["fingerprint"]})
+    step = runner.state["history"][-1]
+    assert step["url_before"] == "https://example.test/"
+    assert step["url_after"] == "https://example.test/results?q=book"
+    transitions = [
+        {"step": 0, "from": None, "to": "https://example.test/"},
+        {"step": 1, "from": "https://example.test/", "to": "https://example.test/results?q=book"},
+    ]
+    assert runner.state["url_transitions"] == transitions
+    trace = low_trace(runner)
+    assert trace["url_transitions"] == transitions
+    assert trace["history"][0]["url_before"] == step["url_before"]
+    assert trace["history"][0]["url_after"] == step["url_after"]
+
+
+def test_click_that_stays_on_the_page_adds_no_url_transition(runner):
+    runner.state["decision"] = decision("e3")
+    runner.command("act", {"fingerprint": runner.state["page"]["fingerprint"]})
+    step = runner.state["history"][-1]
+    assert step["url_before"] == step["url_after"] == "https://example.test/"
+    assert runner.state["url_transitions"] == [{"step": 0, "from": None, "to": "https://example.test/"}]
+    assert low_trace(runner)["history"][0]["url_after"] == "https://example.test/"
 
 
 def test_observation_is_one_atomic_browser_read(monkeypatch):

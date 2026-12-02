@@ -42,6 +42,8 @@ class Agent:
             page=page,
             decision=None,
             history=[],
+            # The pages the run moved through: where it started, then each action that changed the URL.
+            url_transitions=[{"step": 0, "from": None, "to": url}],
             status="ready",
             decisions=[],
             text_calls=[],
@@ -151,7 +153,9 @@ class Agent:
                     "operation": decision["operation"],
                     "target": decision["target"],
                     "page_changed": None,
-                    "url": page["url"],
+                    # The URL observed before the action; the one after stays null until a post-action read lands.
+                    "url_before": page["url"],
+                    "url_after": None,
                     "usage": decision["usage"],
                     "executed_ms": round((time.perf_counter() - state["started_at"]) * 1000),
                     "elapsed_ms": state["elapsed_ms"],
@@ -163,11 +167,16 @@ class Agent:
                 return self.snapshot()
             state["page"] = state["browser"].observe()
             state["elapsed_ms"] = round((time.perf_counter() - state["started_at"]) * 1000)
-            state["history"][-1].update(
+            step = state["history"][-1]
+            step.update(
                 page_changed=state["page"]["fingerprint"] != page["fingerprint"],
-                url=state["page"]["url"],
+                url_after=state["page"]["url"],
                 elapsed_ms=state["elapsed_ms"],
             )
+            if step["url_after"] != step["url_before"]:
+                state["url_transitions"].append(
+                    {"step": step["step"], "from": step["url_before"], "to": step["url_after"]}
+                )
             repeated = state["history"][-3:]
             state["status"] = (
                 "blocked"
