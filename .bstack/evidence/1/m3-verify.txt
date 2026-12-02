@@ -1,0 +1,12 @@
+$ .venv/bin/pytest tests/test_agent.py
+============================= test session starts ==============================
+platform darwin -- Python 3.12.14, pytest-8.4.2, pluggy-1.6.0
+rootdir: /Users/bytedance/bing_experiments/jev-ultrafast
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collected 37 items
+
+tests/test_agent.py .....................................                [100%]
+
+============================== 37 passed in 1.46s ==============================
+exit=0

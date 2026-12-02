@@ -1,0 +1,3 @@
+$ /Users/bytedance/bing_experiments/bstack/skills/verify/scripts/check-docs.sh 1 835d927f79d11ee901b3195427c3683cdd3061a2
+PASS: no new .md files besides .bstack/reports/1.md
+exit=0

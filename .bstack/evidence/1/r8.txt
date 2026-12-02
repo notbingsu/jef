@@ -1,0 +1,3 @@
+$ /Users/bytedance/bing_experiments/bstack/skills/verify/scripts/check-report.sh 1
+PASS: .bstack/reports/1.md
+exit=0

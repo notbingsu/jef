@@ -1,0 +1,4 @@
+$ /Users/bytedance/bing_experiments/bstack/skills/verify/scripts/check-size.sh 835d927f79d11ee901b3195427c3683cdd3061a2 500
+non-test lines: +18 -3 = 21 (limit: under 500; 7 test, .bstack and ROADMAP.md files excluded)
+PASS
+exit=0

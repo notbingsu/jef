@@ -226,6 +226,46 @@ def test_stale_observation_preserves_executed_action(runner):
     runner.state["browser"].act.assert_called_once()
 
 
+def test_failed_observation_leaves_url_after_null(runner):
+    runner.state["decision"] = decision("e3")
+    runner.state["browser"].observe.side_effect = StalePage("changed")
+    with pytest.raises(StalePage):
+        runner.command("act", {"fingerprint": runner.state["page"]["fingerprint"]})
+    step = runner.state["history"][-1]
+    assert step["url_before"] == "https://example.test/" and step["url_after"] is None
+
+
+def test_url_transitions_hold_only_the_clicks_that_moved_the_page(runner, tmp_path, monkeypatch):
+    results = page()
+    results["url"] = "https://example.test/results"
+    results["fingerprint"] = fingerprint(results)
+    runner.state["browser"].observe.side_effect = [results, results]
+    for _ in range(2):  # Go on the search page moves to results; Go again stays there.
+        runner.state["decision"] = decision("e3")
+        runner.command("act", {"fingerprint": runner.state["page"]["fingerprint"]})
+    moved, stayed = runner.state["history"]
+    assert (moved["url_before"], moved["url_after"]) == ("https://example.test/", "https://example.test/results")
+    assert stayed["url_before"] == stayed["url_after"] == "https://example.test/results"
+
+    from jev_ultrafast import cli
+    from jev_ultrafast.skills import Skill
+
+    skill = Skill(path="example/search", task="Search.", url="https://example.test/")
+    moves = cli.url_transitions(skill.url, runner.state["history"])
+    assert moves == [
+        {"step": 0, "from": None, "to": "https://example.test/"},
+        {"step": 1, "from": "https://example.test/", "to": "https://example.test/results"},
+    ]
+    monkeypatch.chdir(tmp_path)
+    record = {**runner.snapshot(), "url_transitions": moves}
+    trace = json.loads(cli.save_trace(skill, record, "low").read_text())
+    assert trace["url_transitions"] == moves
+    assert [(h["url_before"], h["url_after"]) for h in trace["history"]] == [
+        ("https://example.test/", "https://example.test/results"),
+        ("https://example.test/results", "https://example.test/results"),
+    ]
+
+
 def test_observation_is_one_atomic_browser_read(monkeypatch):
     import jev_ultrafast.browser as browser
 

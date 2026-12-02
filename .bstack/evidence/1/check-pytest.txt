@@ -1,0 +1,25 @@
+$ .venv/bin/pytest
+============================= test session starts ==============================
+platform darwin -- Python 3.12.14, pytest-8.4.2, pluggy-1.6.0
+rootdir: /Users/bytedance/bing_experiments/jev-ultrafast
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.15.1
+collected 288 items
+
+tests/test_agent.py .....................................                [ 12%]
+tests/test_config.py ................................                    [ 23%]
+tests/test_gcal.py .................................                     [ 35%]
+tests/test_memory.py ..............                                      [ 40%]
+tests/test_moomoo.py ..........................................          [ 54%]
+tests/test_report.py .............                                       [ 59%]
+tests/test_router.py ...........                                         [ 63%]
+tests/test_server.py ..........                                          [ 66%]
+tests/test_skills.py ...........                                         [ 70%]
+tests/test_tabs.py ..........                                            [ 73%]
+tests/test_telegram.py ........................................          [ 87%]
+tests/test_timeouts.py .............                                     [ 92%]
+tests/test_voice.py .....................s                               [100%]
+
+======================= 287 passed, 1 skipped in 11.46s ========================
+exit=0

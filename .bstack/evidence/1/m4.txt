@@ -1,0 +1,135 @@
+# M4: offline end-to-end of cli.run_browser with a fake Browser and scripted choose (no Chrome, no models, cwd=scratch temp dir)
+$ cd <scratch>/run && /Users/bytedance/bing_experiments/jev-ultrafast/.venv/bin/python .bstack/evidence/1/m4-script.py
+m4/moves_then_stays_low → https://example.test/
+     0 ms  CLICK [1] Go  100%
+     0 ms  CLICK [1] Go  100%  (no change)
+     0 ms  DONE: the model reports success.
+           trace: artifacts/runs/m4/moves_then_stays_low/20261202T110656Z.json
+=== moves_then_stays_low (trace=low) -> 0
+history: [
+ {
+  "step": 1,
+  "action": "Go",
+  "url_before": "https://example.test/",
+  "url_after": "https://example.test/results",
+  "page_changed": true,
+  "unconfirmed": null
+ },
+ {
+  "step": 2,
+  "action": "Go",
+  "url_before": "https://example.test/results",
+  "url_after": "https://example.test/results",
+  "page_changed": false,
+  "unconfirmed": null
+ }
+]
+url_transitions: [{"step": 0, "from": null, "to": "https://example.test/"}, {"step": 1, "from": "https://example.test/", "to": "https://example.test/results"}]
+history keys present (step 1): ['action', 'choice', 'kind', 'operation', 'page_changed', 'step', 'target', 'text', 'url_after', 'url_before']
+
+m4/moves_then_stays_full → https://example.test/
+     0 ms  CLICK [1] Go  100%
+     0 ms  CLICK [1] Go  100%  (no change)
+     0 ms  DONE: the model reports success. The trace has the page it saw.
+           trace: artifacts/runs/m4/moves_then_stays_full/20261202T110656Z.json
+=== moves_then_stays_full (trace=full) -> 0
+history: [
+ {
+  "step": 1,
+  "action": "Go",
+  "url_before": "https://example.test/",
+  "url_after": "https://example.test/results",
+  "page_changed": true,
+  "unconfirmed": null
+ },
+ {
+  "step": 2,
+  "action": "Go",
+  "url_before": "https://example.test/results",
+  "url_after": "https://example.test/results",
+  "page_changed": false,
+  "unconfirmed": null
+ }
+]
+url_transitions: [{"step": 0, "from": null, "to": "https://example.test/"}, {"step": 1, "from": "https://example.test/", "to": "https://example.test/results"}]
+history keys present (step 1): ['action', 'choice', 'confidence', 'elapsed_ms', 'executed_ms', 'kind', 'latency_ms', 'operation', 'page_changed', 'probability', 'step', 'target', 'text', 'text_helper', 'text_latency_ms', 'url_after', 'url_before', 'usage']
+
+m4/three_hops_back_low → https://example.test/
+     0 ms  CLICK [1] Go  100%
+     0 ms  CLICK [1] Go  100%
+     0 ms  DONE: the model reports success.
+           trace: artifacts/runs/m4/three_hops_back_low/20261202T110656Z.json
+=== three_hops_back_low (trace=low) -> 0
+history: [
+ {
+  "step": 1,
+  "action": "Go",
+  "url_before": "https://example.test/",
+  "url_after": "https://example.test/a",
+  "page_changed": true,
+  "unconfirmed": null
+ },
+ {
+  "step": 2,
+  "action": "Go",
+  "url_before": "https://example.test/a",
+  "url_after": "https://example.test/",
+  "page_changed": true,
+  "unconfirmed": null
+ }
+]
+url_transitions: [{"step": 0, "from": null, "to": "https://example.test/"}, {"step": 1, "from": "https://example.test/", "to": "https://example.test/a"}, {"step": 2, "from": "https://example.test/a", "to": "https://example.test/"}]
+history keys present (step 1): ['action', 'choice', 'kind', 'operation', 'page_changed', 'step', 'target', 'text', 'url_after', 'url_before']
+
+m4/stale_post_observe_low → https://example.test/
+     0 ms  CLICK [1] Go  100%
+     0 ms  DONE: the model reports success.
+           trace: artifacts/runs/m4/stale_post_observe_low/20261202T110656Z.json
+=== stale_post_observe_low (trace=low) -> 0
+history: [
+ {
+  "step": 1,
+  "action": "Go",
+  "url_before": "https://example.test/",
+  "url_after": null,
+  "page_changed": null,
+  "unconfirmed": null
+ }
+]
+url_transitions: [{"step": 0, "from": null, "to": "https://example.test/"}]
+history keys present (step 1): ['action', 'choice', 'kind', 'operation', 'page_changed', 'step', 'target', 'text', 'url_after', 'url_before']
+
+m4/observe_crash_low → https://example.test/
+=== observe_crash_low (trace=low) -> raised RuntimeError: tab gone
+history: [
+ {
+  "step": 1,
+  "action": "Go",
+  "url_before": "https://example.test/",
+  "url_after": null,
+  "page_changed": null,
+  "unconfirmed": null
+ }
+]
+url_transitions: [{"step": 0, "from": null, "to": "https://example.test/"}]
+history keys present (step 1): ['action', 'choice', 'kind', 'operation', 'page_changed', 'step', 'target', 'text', 'url_after', 'url_before']
+
+m4/act_timeout_low → https://example.test/
+     0 ms  CLICK [1] Go  100%
+     0 ms  UNCERTAIN: Chrome never confirmed the last action, so it may or may not have happened. Check the tab.
+           trace: artifacts/runs/m4/act_timeout_low/20261202T110656Z.json
+=== act_timeout_low (trace=low) -> 1
+history: [
+ {
+  "step": 1,
+  "action": "Go",
+  "url_before": "https://example.test/",
+  "url_after": null,
+  "page_changed": null,
+  "unconfirmed": true
+ }
+]
+url_transitions: [{"step": 0, "from": null, "to": "https://example.test/"}]
+history keys present (step 1): ['action', 'choice', 'kind', 'operation', 'page_changed', 'step', 'target', 'text', 'unconfirmed', 'url_after', 'url_before']
+
+exit=0

@@ -90,6 +90,15 @@ def low_trace(trace):
     return kept
 
 
+def url_transitions(start, history):
+    """The pages a run moved through: the skill's URL it opened at, then each action after which the URL changed."""
+    moves = [{"step": 0, "from": None, "to": start}]
+    for step in history:
+        if step["url_after"] is not None and step["url_after"] != step["url_before"]:
+            moves.append({"step": step["step"], "from": step["url_before"], "to": step["url_after"]})
+    return moves
+
+
 def save_trace(skill, record, mode):
     """Write the run's trace under artifacts/runs/; returns its path, or None when tracing is off."""
     if mode == "off":
@@ -208,7 +217,9 @@ def run_browser(skill, details, close=None, route=None, background=None, trace=N
         state = agent.snapshot()
         if skill.report and state["status"] == "done":
             report = make_report(goal, skill, state)
-        path = save_trace(skill, {"route": route, **state, "tab": agent.browser.tab, "report": report}, mode)
+        moves = url_transitions(skill.url, state["history"])
+        record = {"route": route, **state, "url_transitions": moves, "tab": agent.browser.tab, "report": report}
+        path = save_trace(skill, record, mode)
         if state["status"] == "uncertain":
             pass  # leave the tab exactly as it is, out of the pool, so you can see whether the input landed
         elif tabs:

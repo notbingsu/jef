@@ -1,0 +1,119 @@
+diff --git a/README.md b/README.md
+index d391138..2a081e0 100644
+--- a/README.md
++++ b/README.md
+@@ -164,6 +164,8 @@ Each run can write a JSON trace to `artifacts/runs/<skill>/` (git-ignored), at t
+ 
+ The split is by key, at any depth: `low` drops everything in `cli.METADATA` — probabilities and confidences, latencies and token counts, model names, and the per-call records holding each request and raw answer. So a new skill's own record is covered without touching `cli.py`, and a low trace never has a number in it that only a model would know.
+ 
++Both levels record where a browser run went. Each action in `history` has `url_before`, the page it was chosen on, and `url_after`, the page observed after it; `url_after` is null when that observation failed or Chrome never confirmed the input. `url_transitions` lists the pages in order as `{step, from, to}`: step 0 is the skill's URL, then one entry for each action that changed the URL. A change between actions that no action caused is not listed.
++
+ A full trace holds whatever the page showed, such as your messages, and whatever was sent to a model. `low` keeps a run's answer (a report, a calendar change, a holdings list) without the rest. When a run misbehaves, repeat it with `--trace full`: that is the level that records what each model was asked and what it replied, which is usually the difference between two runs of the same request.
+ 
+ ## The server
+diff --git a/jev_ultrafast/agent.py b/jev_ultrafast/agent.py
+index f266084..103d55c 100644
+--- a/jev_ultrafast/agent.py
++++ b/jev_ultrafast/agent.py
+@@ -151,7 +151,9 @@ class Agent:
+                     "operation": decision["operation"],
+                     "target": decision["target"],
+                     "page_changed": None,
+-                    "url": page["url"],
++                    # The page the action was chosen on, and the page observed after it; null until that observation.
++                    "url_before": page["url"],
++                    "url_after": None,
+                     "usage": decision["usage"],
+                     "executed_ms": round((time.perf_counter() - state["started_at"]) * 1000),
+                     "elapsed_ms": state["elapsed_ms"],
+@@ -165,7 +167,7 @@ class Agent:
+             state["elapsed_ms"] = round((time.perf_counter() - state["started_at"]) * 1000)
+             state["history"][-1].update(
+                 page_changed=state["page"]["fingerprint"] != page["fingerprint"],
+-                url=state["page"]["url"],
++                url_after=state["page"]["url"],
+                 elapsed_ms=state["elapsed_ms"],
+             )
+             repeated = state["history"][-3:]
+diff --git a/jev_ultrafast/cli.py b/jev_ultrafast/cli.py
+index 61d359e..ec5b346 100644
+--- a/jev_ultrafast/cli.py
++++ b/jev_ultrafast/cli.py
+@@ -90,6 +90,15 @@ def low_trace(trace):
+     return kept
+ 
+ 
++def url_transitions(start, history):
++    """The pages a run moved through: the skill's URL it opened at, then each action after which the URL changed."""
++    moves = [{"step": 0, "from": None, "to": start}]
++    for step in history:
++        if step["url_after"] is not None and step["url_after"] != step["url_before"]:
++            moves.append({"step": step["step"], "from": step["url_before"], "to": step["url_after"]})
++    return moves
++
++
+ def save_trace(skill, record, mode):
+     """Write the run's trace under artifacts/runs/; returns its path, or None when tracing is off."""
+     if mode == "off":
+@@ -208,7 +217,9 @@ def run_browser(skill, details, close=None, route=None, background=None, trace=N
+         state = agent.snapshot()
+         if skill.report and state["status"] == "done":
+             report = make_report(goal, skill, state)
+-        path = save_trace(skill, {"route": route, **state, "tab": agent.browser.tab, "report": report}, mode)
++        moves = url_transitions(skill.url, state["history"])
++        record = {"route": route, **state, "url_transitions": moves, "tab": agent.browser.tab, "report": report}
++        path = save_trace(skill, record, mode)
+         if state["status"] == "uncertain":
+             pass  # leave the tab exactly as it is, out of the pool, so you can see whether the input landed
+         elif tabs:
+diff --git a/tests/test_agent.py b/tests/test_agent.py
+index cdd51f7..82ff9cd 100644
+--- a/tests/test_agent.py
++++ b/tests/test_agent.py
+@@ -226,6 +226,46 @@ def test_stale_observation_preserves_executed_action(runner):
+     runner.state["browser"].act.assert_called_once()
+ 
+ 
++def test_failed_observation_leaves_url_after_null(runner):
++    runner.state["decision"] = decision("e3")
++    runner.state["browser"].observe.side_effect = StalePage("changed")
++    with pytest.raises(StalePage):
++        runner.command("act", {"fingerprint": runner.state["page"]["fingerprint"]})
++    step = runner.state["history"][-1]
++    assert step["url_before"] == "https://example.test/" and step["url_after"] is None
++
++
++def test_url_transitions_hold_only_the_clicks_that_moved_the_page(runner, tmp_path, monkeypatch):
++    results = page()
++    results["url"] = "https://example.test/results"
++    results["fingerprint"] = fingerprint(results)
++    runner.state["browser"].observe.side_effect = [results, results]
++    for _ in range(2):  # Go on the search page moves to results; Go again stays there.
++        runner.state["decision"] = decision("e3")
++        runner.command("act", {"fingerprint": runner.state["page"]["fingerprint"]})
++    moved, stayed = runner.state["history"]
++    assert (moved["url_before"], moved["url_after"]) == ("https://example.test/", "https://example.test/results")
++    assert stayed["url_before"] == stayed["url_after"] == "https://example.test/results"
++
++    from jev_ultrafast import cli
++    from jev_ultrafast.skills import Skill
++
++    skill = Skill(path="example/search", task="Search.", url="https://example.test/")
++    moves = cli.url_transitions(skill.url, runner.state["history"])
++    assert moves == [
++        {"step": 0, "from": None, "to": "https://example.test/"},
++        {"step": 1, "from": "https://example.test/", "to": "https://example.test/results"},
++    ]
++    monkeypatch.chdir(tmp_path)
++    record = {**runner.snapshot(), "url_transitions": moves}
++    trace = json.loads(cli.save_trace(skill, record, "low").read_text())
++    assert trace["url_transitions"] == moves
++    assert [(h["url_before"], h["url_after"]) for h in trace["history"]] == [
++        ("https://example.test/", "https://example.test/results"),
++        ("https://example.test/results", "https://example.test/results"),
++    ]
++
++
+ def test_observation_is_one_atomic_browser_read(monkeypatch):
+     import jev_ultrafast.browser as browser
+ 

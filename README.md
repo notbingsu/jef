@@ -164,6 +164,8 @@ Each run can write a JSON trace to `artifacts/runs/<skill>/` (git-ignored), at t
 
 The split is by key, at any depth: `low` drops everything in `cli.METADATA` — probabilities and confidences, latencies and token counts, model names, and the per-call records holding each request and raw answer. So a new skill's own record is covered without touching `cli.py`, and a low trace never has a number in it that only a model would know.
 
+Both levels record where a browser run went. Each action in `history` has `url_before`, the page it was chosen on, and `url_after`, the page observed after it; `url_after` is null when that observation failed or Chrome never confirmed the input. `url_transitions` lists the pages in order as `{step, from, to}`: step 0 is the skill's URL, then one entry for each action that changed the URL. A change between actions that no action caused is not listed.
+
 A full trace holds whatever the page showed, such as your messages, and whatever was sent to a model. `low` keeps a run's answer (a report, a calendar change, a holdings list) without the rest. When a run misbehaves, repeat it with `--trace full`: that is the level that records what each model was asked and what it replied, which is usually the difference between two runs of the same request.
 
 ## The server

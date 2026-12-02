@@ -151,7 +151,9 @@ class Agent:
                     "operation": decision["operation"],
                     "target": decision["target"],
                     "page_changed": None,
-                    "url": page["url"],
+                    # The page the action was chosen on, and the page observed after it; null until that observation.
+                    "url_before": page["url"],
+                    "url_after": None,
                     "usage": decision["usage"],
                     "executed_ms": round((time.perf_counter() - state["started_at"]) * 1000),
                     "elapsed_ms": state["elapsed_ms"],
@@ -165,7 +167,7 @@ class Agent:
             state["elapsed_ms"] = round((time.perf_counter() - state["started_at"]) * 1000)
             state["history"][-1].update(
                 page_changed=state["page"]["fingerprint"] != page["fingerprint"],
-                url=state["page"]["url"],
+                url_after=state["page"]["url"],
                 elapsed_ms=state["elapsed_ms"],
             )
             repeated = state["history"][-3:]
